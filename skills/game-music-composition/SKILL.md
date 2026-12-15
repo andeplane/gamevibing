@@ -27,6 +27,10 @@ A model with audio input can listen and revise notation or code. A producer can 
 - Compare slow patches by ear around a downbeat. Compensate their audible onset with intentional pre-roll inside a common export window. Randomly moving every onset can destroy the groove.
 - Preserve intentional initial rests. Export from one origin, with the same tempo map, rate and frame count for each layer of a section. Use one gain reference. If effects are shared, keep a separate return or recreate it at runtime. Compare the unity sum to the intended **pre-master** mix when they share the same signal path. Independent normalization and repeated master compression destroy that comparison.
 
+## Generate variations at scale
+
+For reproducible game themes, write a small musical vocabulary and generate note events from it. Separate the theme seed, mood, visit, phrase and performance choices. Test that several seeds change actual notes and rhythms. Keep versioned examples and listen again after changing the rules. For the offline Tides player and batch MIDI generator, use **game-music-adaptive** and its `references/tides.md`.
+
 ## Try the included four-phrase score
 
 The [render recipe](references/render.md) uses Node, Tone.js MIDI and FluidSynth. It produces four editable, interchangeable 6/8 phrases with five roles each. It includes a sparse answer, CC11 swells, exact body and tail lengths, and a manifest per phrase. No paid service or game-engine dependency is required. Adapt the roles and phrase graph to the project.

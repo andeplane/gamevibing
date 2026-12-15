@@ -1,0 +1,217 @@
+import {moods,cues,events,voices,tour,bpm,barTime,arrangement} from './score.mjs';
+import {ensemble} from './ensemble.mjs';
+import {director} from './director.mjs';
+import {encodeMidi} from './midi.mjs';
+import {sea} from './sea.mjs';
+
+const el=id=>document.getElementById(id);
+const shapes = {
+  play:'M6 4L20 12 6 20Z', pause:'M7 5V19M17 5V19', stop:'M5 5H19V19H5Z',
+  fresh:'M4 6H7C11 6 13 18 17 18H21M18 15L21 18 18 21M4 18H7L10 14M14 9L17 6H21M18 3L21 6 18 9',
+  export:'M12 3V15M7 10L12 15 17 10M4 15V20H20V15',
+  tour:'M3 8H21L17 4M21 16H3L7 20',quiet:'M4 10V14M9 7V17M14 10V14M19 11V13',
+  sound:'M3 10H7L12 5V19L7 14H3ZM16 8Q20 12 16 16M19 5Q25 12 19 19',
+  discovery:'M12 2L15 9 22 12 15 15 12 22 9 15 2 12 9 9Z',
+  secret:'M4 12Q12 0 20 12Q12 24 4 12ZM10 12A2 2 0 1 1 14 12A2 2 0 1 1 10 12',
+  reward:'M3 9L7 4H17L21 9 12 20ZM3 9H21M9 9L12 20 15 9 12 4 9 9',
+  warning:'M12 3L22 20H2ZM12 9V13M12 16V16.5',
+  surprise:'M14 2L4 14H11L10 22 20 9H13Z',
+  escape:'M3 12H20M14 6L20 12 14 18M3 7H8M3 17H8',
+  loss:'M3 5L10 12 14 8 21 18M14 18H21V11',
+  success:'M4 12L10 18 20 6',
+};
+const icon=id=>'<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="'+
+  (id==='pause'?4:1.8)+'" stroke-linecap="round" stroke-linejoin="round" fill="'+
+  (['play','stop'].includes(id)?'currentColor':'none')+'"><path d="'+shapes[id]+'"/></svg>';
+for(const k of ['fresh','export','stop','tour','quiet','sound'])el(k).insertAdjacentHTML('afterbegin',icon(k));
+
+let ctx, band, music, timer, ticket=0, unlocking, lastArt;
+let target='calm', previous='calm', seed=71, touring=false, solo=null, message;
+const buttons=new Map([['quiet',el('quiet')]]);
+const vbtn=new Map();
+const canvas=document.querySelector('canvas');
+function button(id,html,action){
+  const b=document.createElement('button');b.innerHTML=html;b.onclick=action;
+  el(id).append(b);return b;
+}
+for (const [id,m] of Object.entries(moods)) {
+  if(id==='quiet')continue;
+  const b=button('moods','<b><i></i>'+m.name+'</b><small>'+m.hint+'</small>',()=>choose(id));
+  b.style.setProperty('--tint',m.color);
+  b.dataset.mood=id;
+  buttons.set(id,b);
+}
+for (const [id,label] of Object.entries(cues)){
+  const b=button('reactions',icon(id)+label,()=>react(id));
+  b.dataset.cue=id;
+}
+for(const role of voices) {
+  const b=button('parts',role[0].toUpperCase()+role.slice(1),()=>{
+    solo=solo===role ? null : role;
+    updateMix();draw();
+  });
+  vbtn.set(role,b);
+}
+function updateMix() {
+  for(const k of ['volume','energy'])el(k).style.setProperty('--val',el(k).value+'%');
+  band?.mix(el('energy').value/100,solo,el('volume').value/100);
+  for(const [v,b] of vbtn)b.setAttribute('aria-pressed',String(v===solo));
+}
+function notice(text) {
+  clearTimeout(message);
+  el('toast').textContent=text;
+  el('toast').classList.add('visible');
+  message=setTimeout(()=>el('toast').classList.remove('visible'),1450);
+}
+function put(id,text) { if(el(id).textContent!==text)el(id).textContent=text }
+function draw() {
+  const s=music?.state(), live=s?.live;
+  if(s){target=s.target;touring=s.tour}
+  if(target!=='quiet') previous=target;
+  const id=live?.id??target, m=moods[id];
+  const active=ctx?.state==='running';
+  const label=unlocking?'Starting':active?'Pause':ctx?'Resume':'Play';
+  if(!el('play').firstElementChild || el('play').textContent!==label)el('play').innerHTML=icon(active?'pause':'play')+label;
+  el('play').disabled=!!unlocking;
+  el('stop').disabled=!ctx;
+  el('export').disabled=id==='quiet';
+  put('title',m.name);
+  put('badge',!ctx?'Ready to play':!active?'Paused':touring?'Auto tour':'Now playing');
+  const queued=live && (id!==target || live.seed!==seed);
+  const status=queued ? ('Next bar  →  '+moods[target].name+(live.seed!==seed?' · Theme '+seed:'')) :
+    !ctx ? 'Press Play or choose a mood.' :
+    !active ? 'Resume when you’re ready.' :
+    solo ? 'Solo · '+solo+'   /   Choose again to clear' :
+    touring ? 'Next  →  '+moods[tour[(tour.indexOf(id)+1)%tour.length]].name :
+    id==='quiet' ? 'Music is resting. Try a reaction.' : m.hint+'   /   Theme '+seed;
+  put('status',status);
+  put('now','Theme '+(live?.seed??seed)+' · 6/8 · 72 BPM · Variation '+((live?.visit??0)+1)+' · Bar '+((live?.bar??0)+1));
+  if(lastArt!==id){
+    document.documentElement.style.setProperty('--accent',m.color);
+    sea(canvas,m.color);
+    lastArt=id;
+  }
+  for(const [key,b] of buttons){
+    const selected=String(target===key);
+    if(b.getAttribute('aria-pressed')!==selected)b.setAttribute('aria-pressed',selected);
+  }
+  if(el('tour').getAttribute('aria-pressed')!==String(touring))el('tour').setAttribute('aria-pressed',String(touring));
+  const elapsed=live ? Math.max(0,Math.min(1,(ctx.currentTime-live.start)/barTime)) : 0;
+  el('progress').firstElementChild.style.width=(elapsed*100)+'%';
+}
+function stop() {
+  ticket++;
+  clearInterval(timer);
+  unlocking=null;
+  music?.dispose(); band?.dispose();
+  if(ctx && ctx.state!=='closed')ctx.close().catch(console.error);
+  ctx=music=band=undefined;
+  touring=false;
+  clearTimeout(message);el('toast').classList.remove('visible');
+  draw();
+}
+async function start() {
+  if(unlocking)return unlocking;
+  if(ctx?.state==='running' && music)return true;
+  if(document.hidden)return false;
+  const mine=++ticket;
+  unlocking=(async()=>{
+    // Yield once so that synchronous constructor failures also clear the lock.
+    await Promise.resolve();
+    if(mine!==ticket)return false;
+    try{
+      ctx??=new AudioContext();
+      await ctx.resume();
+      if(mine!==ticket)return false;
+      if(document.hidden){stop();return false}
+      if(!music) {
+        band=ensemble(ctx,ctx.destination);
+        updateMix();
+        music=director(ctx,band.play,{mood:target,seed,onLate:e=>console.warn('Audio gap',e)});
+        music.setTour(touring);
+        music.start();
+        timer=setInterval(()=>{music.pump();draw()},40);
+      }
+      return true;
+    }catch(error){
+      if(mine===ticket){stop();put('status','Could not start audio. Press Play to retry.');console.error(error)}
+      return false;
+    }finally{
+      if(mine===ticket){unlocking=null;draw()}
+    }
+  })();
+  draw();
+  return unlocking;
+}
+async function pause() {
+  if(!ctx || ctx.state!=='running')return;
+  const mine=ticket;
+  try{await ctx.suspend()}catch{if(mine===ticket)stop()}
+  if(mine===ticket)draw();
+}
+async function choose(id) {
+  if(!Object.hasOwn(moods,id))throw Error('Unknown mood');
+  target=id;
+  touring=false;
+  music?.setMood(id);
+  draw();
+  return start();
+}
+async function react(id) {
+  if(!Object.hasOwn(cues,id))throw Error('Unknown reaction');
+  if(!await start() || !music)return false;
+  if(!music.react(id)){notice('Let the last cue ring');return false}
+  notice(cues[id]);
+  const b=document.querySelector('[data-cue="'+id+'"]');
+  b.classList.add('hit');setTimeout(()=>b.classList.remove('hit'),460);
+  return true;
+}
+function changeSeed(n) {
+  if(!Number.isSafeInteger(n)||n<0||n>999999) {el('seed').value=seed;return}
+  seed=n;
+  el('seed').value=n;
+  music?.setSeed(seed);
+  draw();
+}
+function download() {
+  const current=music?.state().live??{id:target,seed,visit:0};
+  if(current.id==='quiet')return;
+  const name=['Tides',current.id,current.seed,'v'+(current.visit+1)].join('-');
+  const bars=arrangement(current.id,current.seed,32,current.visit);
+  const blob=new Blob([encodeMidi(bars,{bpm,name})],{type:'audio/midi'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name+'.mid';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  notice('Saved 32 bars · '+moods[current.id].name);
+}
+el('play').onclick=()=>ctx?.state==='running'?pause():start();
+el('stop').onclick=stop;
+el('tour').onclick=()=>{
+  touring=!touring;music?.setTour(touring);
+  if(touring)start();draw();
+};
+el('quiet').onclick=()=>choose(target==='quiet' ? previous : 'quiet');
+el('fresh').onclick=()=>{
+  changeSeed((seed+1+crypto.getRandomValues(new Uint32Array(1))[0]%999999)%1000000);
+  start();
+};
+el('seed').onchange=()=>changeSeed(/^\d{1,6}$/.test(el('seed').value)?Number(el('seed').value):NaN);
+el('seed').onkeydown=e=>{if(e.key==='Enter')el('seed').blur()};
+el('export').onclick=download;
+el('volume').oninput=el('energy').oninput=updateMix;
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(unlocking)stop();else pause()}});
+window.addEventListener('pagehide',stop);
+new ResizeObserver(()=>{lastArt=null;draw()}).observe(canvas);
+// Game events never unlock or resume audio on the player's behalf.
+window.tides=Object.freeze({
+  start,pause,stop,
+  setMood(id){if(!music)return false;music.setMood(id);draw();return true},
+  react(id){if(!music?.react(id))return false;notice(cues[id]);return true},
+  handle(event){
+    if(!Object.hasOwn(events,event))throw Error('Unknown game event');
+    const k=events[event];return Object.hasOwn(cues,k)?window.tides.react(k):window.tides.setMood(k);
+  },
+  state:()=>music?.state(),
+});
+updateMix();
+draw();

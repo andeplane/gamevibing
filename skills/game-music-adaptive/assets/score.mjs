@@ -1,0 +1,241 @@
+// Tides. A bar is six eighth notes. All modes in a theme share a tonic and an audio clock.
+// The seed chooses a theme. Bar number, visit and mood choose its treatment.
+export const bpm = 72;
+export const unit = 30 / bpm;
+export const barTime = 6 * unit;
+export const voices = ['piano','harp','strings','cello','bells','bass','drums'];
+
+const scales = {
+  major: [0,2,4,5,7,9,11], lydian: [0,2,4,6,7,9,11],
+  minor: [0,2,3,5,7,8,10], dorian: [0,2,3,5,7,9,10],
+  dark: [0,1,3,5,7,8,10], open: [0,2,4,5,7,9,10],
+};
+const mode = (name, hint, scale, chords, rhythm, line, register, arc, color) =>
+  ({name, hint, scale, chords, rhythm, line, register, arc, color});
+
+// Diatonic roots before transposition, relative to D. Two approaches to each cadence.
+// The rhythm digits choose a chord tone in each eighth-note slot.
+// A dot is a rest. The arc is the melodic density across eight bars.
+export const moods = {
+  calm: mode('Calm','Safe waters','major',['04535040','02541340'],'0.2.1.','piano',0,'32103020','#75e3cf'),
+  wonder: mode('Wonder','A new world','lydian',['01350140','03145010'],'0.213.','bells',7,'33023210','#90cbff'),
+  playful: mode('Playful','A little mischief','major',['01240540','50430140'],'0.1.21','harp',0,'24234321','#fbc980'),
+  adventure: mode('Adventure','Setting out','open',['06340140','03546430'],'012.21','piano',0,'34232431','#fea977'),
+  mystery: mode('Mystery','Something hidden','dorian',['02560310','06145260'],'..2.0.','bells',0,'20301203','#c1adef'),
+  suspense: mode('Suspense','Being watched','minor',['05452410','01354540'],'0..1..','harp',-7,'10202012','#efaa83'),
+  scary: mode('Scary','Something lurking','dark',['01051010','05103110'],'...0..','piano',-7,'01200201','#fa8499'),
+  chase: mode('Chase','Race to safety','dorian',['06540360','03562010'],'012102','harp',0,'24322431','#ff916c'),
+  battle: mode('Battle','Hold your ground','minor',['05365040','06534340'],'0.1021','piano',-7,'33243042','#f57779'),
+  sorrow: mode('Sorrow','A loss','minor',['06532540','05236530'],'0..1..','piano',0,'21023100','#8dace1'),
+  relief: mode('Relief','Safe again','major',['35041540','54023140'],'0.12..','harp',0,'23102010','#a3d6ac'),
+  triumph: mode('Triumph','The summit','major',['03405340','50403140'],'012321','piano',0,'43423231','#f6d786'),
+  quiet: mode('Quiet','Space for the world','major',['00000000'],'......','piano',0,'00000000','#a4bcca'),
+};
+
+export const cues = {
+  discovery: 'Discovery', secret: 'Secret', reward: 'Reward', warning: 'Warning',
+  surprise: 'Surprise', escape: 'Close call', loss: 'Setback', success: 'Success',
+};
+
+// Typical events at the game boundary. Choose priorities in the host game.
+export const events = {
+  safe:'calm', explore:'adventure', vista:'wonder', play:'playful', clueNearby:'mystery',
+  stalked:'suspense', horror:'scary', pursuit:'chase', encounter:'battle',
+  mourn:'sorrow', regroup:'relief', win:'triumph', dialogue:'quiet',
+  found:'discovery', solved:'secret', pickup:'reward', danger:'warning',
+  startled:'surprise', dodged:'escape', failed:'loss', checkpoint:'success',
+};
+export const tour = ['calm','wonder','mystery','suspense','scary','chase','battle',
+  'sorrow','relief','playful','adventure','triumph'];
+
+function random(seed, ...parts) {
+  let v = seed >>> 0;
+  for (const c of parts.join('/')) v = Math.imul(v ^ c.charCodeAt(0), 16777619);
+  return () => {
+    v = (v + 0x9e3779b9) >>> 0;
+    let x = Math.imul(v ^ v >>> 16, 0x21f0aaad);
+    x = Math.imul(x ^ x >>> 15, 0x735a2d97);
+    return ((x ^ x >>> 15) >>> 0) / 4294967296;
+  };
+}
+const pick = (rng, list) => list[Math.floor(rng() * list.length)];
+const mod = (x, n) => ((x % n) + n) % n;
+const degree = (scale, n) => 62 + 12 * Math.floor(n/7) + scales[scale][mod(n,7)];
+const fold = (n, bottom, top) => {
+  while (n < bottom) n += 12;
+  while (n > top) n -= 12;
+  return n;
+};
+
+// Generate a call and its answer in scale degrees. Preserve a leap, a step back
+// and a cadence. Reuse these contours across the whole piece, including cues.
+export function theme(seed) {
+  const rng = random(seed, 'theme');
+  const leap = pick(rng, [2,3,4,5]);
+  const rise = pick(rng, [1,2,4]);
+  const call = [0, leap, leap-1, rise, pick(rng,[0,2,4])];
+  const reply = [4, 4-rise, 5-rise, pick(rng,[1,-1,2]), 0];
+  return [call, reply];
+}
+
+const rhythms = [
+  [[0,2.65],[3,1.85],[5,0.8]],
+  [[0,1.45],[1.5,0.45],[2,1],[3,2.75]],
+  [[0,1.92],[2,0.83],[3,1.4],[4.5,0.85],[5.5,0.45]],
+  [[0.5,1],[1.5,1.36],[3,2.65]],
+  [[0,1.65],[2,3.6]],
+  [[0.5,0.88],[1.5,0.4],[2,0.75],[3.5,1.3],[5,0.7]],
+];
+
+// Keep a single tonic across an entire visit, including overlays.
+export const transpose = seed => [0,-2,3,-3,2,1,4,-4][mod(seed-71,8)];
+export function harmony(id, seed, bar, visit = 0) {
+  if (!Object.hasOwn(moods,id)) throw Error('Unknown mood');
+  const m = moods[id], section = Math.floor(bar / 8);
+  const path = pick(random(seed, id, visit, section, 'cadence'), m.chords);
+  return {scale:m.scale, root:Number(path[bar%8])};
+}
+
+export function compose(id, seed, bar, visit = 0) {
+  const {root,scale} = harmony(id, seed, bar, visit);
+  if (id === 'quiet') return [];
+  const m = moods[id], notes = [], step = bar % 8, phrase = Math.floor(bar/4);
+  const rng = random(seed,id,visit,bar,'performance');
+  const lineRng = random(seed,id,visit,phrase,'melody');
+  const put = (voice, at, len, midi, velocity) => {
+    notes.push({voice,at,len,midi:voice==='drums' ? midi : midi+transpose(seed),velocity:Math.min(1,velocity*(0.94+0.12*rng()))});
+  };
+  const chord = n => degree(scale,root + n);
+  const pulse = ['suspense','battle','chase','triumph','adventure'].includes(id);
+  const night = ['scary','suspense','mystery'].includes(id);
+  const soft = ['calm','wonder','relief','sorrow'].includes(id);
+  const light = id === 'playful';
+  const tension = id === 'scary';
+  const breath = step === 7 && !pulse;
+  const section=Math.floor(bar/8);
+  // Open, develop, thin out, return. A seeded inner voice answers the theme.
+  // Keep the first two bars recognizable when comparing different moods.
+  const form=section%4;
+  const dyn = (0.86 + 0.14*Math.sin(Math.PI*step/7)) * [1,1.05,.78,.96][form];
+  const bass = fold(chord(0),31,42);
+
+  // A bass pedal unifies the darkest passages. Change articulation and register
+  // to separate steady exploration from pursuit, even at the same tempo.
+  if (!light || step%2 === 0)
+    put('bass',0,pulse ? 2.3 : 5.5,night && step%4 !== 3 ? 38 : bass, (night ? .75 : soft ? .42 : .62)*dyn);
+  if (pulse || light) {
+    const pattern = id === 'chase' ? [0,1,1.5,3,4,5] :
+      id === 'battle' ? [0,1.5,2,3,4.5] : id === 'suspense' ? [0,0.75,3,3.75] : [0,3,5];
+    for (const t of pattern) {
+      const accent = t%3 === 0;
+      const key = id === 'suspense' ? 38 : fold(chord(accent ? 0 : 4),38,53);
+      put('cello',t,accent ? .84 : .37,key,(accent ? .7 : .36)*dyn);
+    }
+  } else if (!breath) {
+    put('cello',0, step%3===1 ? 3.74 : 5.65,fold(chord(0),38,49),night ? .68 : .43);
+    if (step%3===1) put('cello',4,1.9,fold(chord(4),43,56),.41);
+  }
+
+  if (!light && (!breath || tension) && !(form===2 && step%4===2)) {
+    const shape = tension ? [0,1,4] : night ? [0,4,8] : soft ? [2,4,8] : [0,2,4];
+    for (let i=0; i<shape.length; i++) {
+      const key = fold(chord(shape[i]), i === 2 ? 60 : 52, i === 2 ? 75 : 65);
+      put('strings',.034*i,5.78,key,(tension ? .54 : night ? .33 : soft ? .37 : .43)*dyn);
+    }
+    if (tension) {
+      // Rise into a tritone above the pedal. The upper shadow slides into it.
+      put('strings',.8,4.94,80,.37);
+      put('strings',1.6,4.14,81,.32);
+    }
+  }
+
+  const figures = form===1 ? [0,7,4,11] : form===3 ? [0,2,7,4] : [0,4,7,9];
+  const turn = rng()<.5;
+  for (let t=0; t<6; t++) {
+    if (m.rhythm[t] === '.' || breath || (form===2 && step%2===1) || (soft && t>0 && rng()<.23)) continue;
+    let n = Number(m.rhythm[t]);
+    if (turn && n>0) n = n===2 ? 1 : 2;
+    const key = fold(chord(figures[n]),night ? 46 : 54,night ? 65 : 73);
+    if (id==='chase' || light) {
+      put('piano',t+.025,.53,key,t%3===0 ? .47 : .28);
+      if (id==='chase' && t%3===1) put('piano',t+.52,.39,key+12,.23);
+    } else {
+      put(m.line==='harp' ? 'piano' : 'harp', t+.024*rng(), pulse ? .84 : 1.76,key, (.29 + (t%3===0 ? .13 : 0))*dyn);
+    }
+  }
+
+  // A phrase has a call, a varied reply and room for the resonance to decay.
+  // The scale changes across moods. The intervals that identify the theme stay.
+  const density = Math.max(0,Number(m.arc[step])-(form===2 ? 1 : 0));
+  const [call, reply] = theme(seed);
+  const cell = (step%4<2)!==(form===1 && step<4) ? call : reply;
+  const mirror = lineRng()<.32 && phrase>0 ? -1 : 1;
+  const rhythm = pick(lineRng,light || id==='chase' ? [2,5,1] :
+    soft || night ? [0,4,3,1] : [0,1,2,5]);
+  const shape = rhythms[(step%2 && density>2) ? (rhythm+1)%rhythms.length : rhythm];
+  const count = Math.min(shape.length,density+(density>1 ? 1 : 0));
+  const base = root>3 ? root-7 : root;
+  for (let i=0;i<count;i++) {
+    let [at,len] = shape[i];
+    if (i===count-1 && !light) len = Math.max(len,5.72-at);
+    const offset = i===0 ? (step%4<2 ? 0 : 4) : i===count-1 ? (step>=6 ? 0 : 2) : cell[i]*mirror;
+    const key = degree(scale,base + offset + m.register);
+    put(m.line,at+.018*rng(),light ? Math.min(.53,len) : len,
+      fold(key,m.line==='bells' ? 65 : 46,m.line==='bells' ? 88 : 82),(.66 - .045*i)*dyn);
+  }
+  if ((form===1 || form===3) && !breath && step%2===1) {
+    const answer=pick(rng, [[4,2,0],[0,4,7],[7,4,2]]);
+    for (const [i,n] of answer.entries()) {
+      const at=3+i*.85;
+      put(m.line==='bells' ? 'piano' : 'bells',at,.79,fold(chord(n),65,81),.29);
+    }
+  }
+  if (tension) {
+    const t = pick(rng,[1,2.5,3,4]);
+    put('bells',t,.7,pick(rng,[63,75,81,87]),.29);
+    for (const t of step%3===2 ? [0,.67,2.5,3.2,5] : [0,.76,3,3.76])
+      put('drums',t,.94,t%1 ? 43 : 41,t%1 ? .54 : .96);
+  }
+  if (pulse || light) {
+    const beat = id==='battle' ? [0,1.5,2,3,4,4.5,5] :
+      id==='chase' ? [0,1,2.5,3,4,5.5] : id==='suspense' ? [0,.75] : [0,3];
+    for (const t of beat) {
+      const down = t%3===0;
+      const midi = light ? 76 : down ? 36 : t%1===0 ? 45 : 42;
+      put('drums',t,.65,midi,(down ? .74 : .39)*(light || id==='suspense' ? .5 : 1));
+    }
+  }
+  if ((id==='triumph'||id==='wonder'||id==='relief') && step%4===0)
+    put('bells',.07,2,fold(chord(4),77,88),.38);
+  if (tension || id==='suspense') {
+    for(const note of notes) if(note.voice==='strings') {
+      note.bend=tension ? (note.midi>=79+transpose(seed) ? -96 : 29) : -14;
+    }
+  }
+  return notes.sort((a,b)=>a.at-b.at);
+}
+
+export function accent(key, id, seed, bar, visit=0) {
+  if (!Object.hasOwn(cues,key)) throw Error('Unknown cue');
+  const {root,scale}=harmony(id,seed,bar,visit);
+  const d = n => fold(degree(scale,root+n),61,88);
+  const leap = theme(seed)[0][1];
+  const gestures = {
+    discovery:['bells',[d(0),d(leap),d(4),d(7)],.32],
+    secret:['harp',[d(9),d(7),d(4),d(8),d(9)],.23],
+    reward:['bells',[d(7),d(11)],.20],
+    warning:['cello',[50,51,50],.42],
+    surprise:['piano',[50,63,74,87],.095],
+    escape:['harp',[d(7),d(4),d(2),d(0)],.18],
+    loss:['piano',[d(2),d(0),d(0)-5,d(0)-12],.45],
+    success:['bells',[d(0),d(2),d(4),d(7),d(9)],.28],
+  };
+  const [voice, pitches, interval] = gestures[key];
+  return pitches.map((midi,i)=>({voice,at:i*interval,len:i===pitches.length-1 ? 1.4 : interval*.96,
+    midi:midi+transpose(seed),velocity:(i===0 || i===pitches.length-1 ? .97 : .8)*(key==='loss' ? .7 : 1)}));
+}
+
+export function arrangement(id, seed, count=32, visit=0) {
+  if (!Number.isInteger(count) || count<1 || count>512) throw Error('Choose 1–512 bars');
+  return Array.from({length:count},(_,bar)=>compose(id,seed,bar,visit));
+}

@@ -86,6 +86,8 @@ claude mcp add --transport http context7 https://mcp.context7.com/mcp   # curren
 npx skills add andeplane/gamevibing --skill game-music-composition --skill game-music-adaptive --skill game-music-review
 ```
 
+[Play Tides or generate a batch of MIDI tracks](skills/game-music-adaptive/references/tides.md) with Node alone. Compare twelve moods, hear one-shot reactions over a continuous score, and wire the same changes to game events.
+
 [Render four original phrases](skills/game-music-composition/references/render.md) with a General MIDI SoundFont, then [open the audition player](skills/game-music-adaptive/references/audition.md). Hold intensity still to hear the tune change, move it to change the instrumentation mid-phrase, then solo a part. Use the [review checklist](skills/game-music-review/SKILL.md) to test joins and longer sessions. The [research notes](docs/adaptive-music.md) explain the design, sources and limits of the example.
 
 ## Principles

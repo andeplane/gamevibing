@@ -1,6 +1,6 @@
 ---
 name: game-music-adaptive
-description: Build or repair an adaptive game soundtrack that changes instrumentation continuously and varies the actual music over long sessions. Use for depth, danger or exploration layers, musical state changes, phrase scheduling, stingers, repeated openings and loop seams.
+description: Build or repair an adaptive game soundtrack that changes instrumentation continuously and varies the actual music over long sessions. Use for depth, danger or exploration layers, musical state changes, phrase scheduling, game events, mood switching, procedural music, seeded themes, MIDI export, stingers, repeated openings and loop seams.
 ---
 
 # Score the player's journey
@@ -14,6 +14,11 @@ Map the **rate of change** of each game signal to a musical decision. Ask what t
 | A single discovery | A short, debounced accent in a compatible register. Dip the melody underneath if needed | Replaying the opening or masking interaction feedback |
 | Long stretches with the same input | Change the written answer, texture or harmony. Leave room for ambient sound | Dressing up one repeated motif with random volume changes |
 | Immediate danger or a player mute | Make the warning or user control effective immediately. Let the musical response follow | Waiting a bar to give critical feedback |
+
+## Choose a working example
+
+- [Tides](references/tides.md) generates and performs a score locally. Use it to audition mood changes, trigger short reactions, generate editable MIDI variations in batches or connect game events. Run `node bundle.mjs /path/to/new/Tides.html` from this skill's `assets` directory for a standalone player.
+- [The phrase player](references/audition.md) uses pre-rendered recordings. Use it to test a fixed set of stems, phrase history, synchronized starts and overlapping tails.
 
 ## One transport, two independent choices
 

@@ -28,7 +28,11 @@ The posts below describe their authors' experiences. X examples were read throug
 - [PlatinumGames' paired examples](https://www.platinumgames.com/official-blog/article/9581) demonstrate an intermediate timbre when a transition is uncertain. Try that technique when a state can reverse quickly. Keep an unprocessed mix for comparison.
 - [A discussion of release tails](https://www.reddit.com/r/GameAudio/comments/1vnpu4h/music_loops_are_really_two_separate_problems_and/) and [a developer's report of late fades](https://www.reddit.com/r/GameMusicComposition/comments/1y0dmt8/indie_dev_wants_combat_music_that_loops/) show why matching sample counts is only the first check. Listen around the downbeat and where the previous release ends.
 
-## What was actually tested
+## From a recorded cue to a playable generator
+
+[Tides](../skills/game-music-adaptive/references/tides.md) lets you hear the difference between a long-lived mood and a short reaction. It generates editable notes from a seed and performs them with Web Audio. Its tour covers twelve moods. Quiet keeps the clock going and leaves room for the game. The reference includes the event mapping, scheduling policy, instrument adapter and a batch MIDI exporter.
+
+## What was actually tested in the recorded phrase example
 
 The included example uses fresh MIDI, five instruments per phrase and a GeneralUser GS bank. Four different 12-second bodies each have two seconds of release. It is a short comparison set. The shared cadence remains recognizable. A longer experience needs additional families of phrases, varied cadence spacing, a place for silence and trials with real players.
 
