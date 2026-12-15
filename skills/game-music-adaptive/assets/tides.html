@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Tides · Acoustic score</title>
+<title>Tides · Soundtrack library</title>
 <style>
 :root{--ink:#f0f6fa;--dim:#a5bcc9;--edge:#263944;--wash:#122530;--accent:#75e3cf;--sea:#0d1b24;font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:#08141d}
 *{box-sizing:border-box}
@@ -119,14 +119,47 @@ details a{color:var(--accent)}
 }
 @media(max-width:630px){#play{min-width:79px}#timing label{font-size:12px;align-items:center;padding:5px 4px;gap:3px}#timing select{font-size:13px;padding:4px 2px}#timing{gap:5px}}
 @media(max-width:370px){#timing label{font-size:11px}#timing select{font-size:12px}}
+#library,#library label{display:flex;align-items:center;gap:10px}
+#library{margin:14px 0;padding:0}
+#library label{font-size:14px;color:#b8ccd7}
+#library .rotation{margin-left:auto}
+#library select{font:inherit;background:var(--wash);color:var(--ink);padding:8px 12px;min-height:40px;border:1px solid #375365;cursor:pointer;border-radius:10px}
+#library button svg{width:16px}
+#pin{min-width:95px}
+#pin[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#233b47}
+#library select:disabled{opacity:.45;cursor:default}
+#sky{height:198px}
+h1{font-size:clamp(38px,6vw,66px)}
+#timing{margin-top:0}
+#library select:focus-visible{outline:2px solid var(--accent)}
+@media(max-width:810px){
+#library{display:grid;grid-template-columns:1fr auto auto;gap:7px;margin:10px 0}
+#library label:first-child{grid-column:1/-1}
+#library #piece{flex:1}
+#library button{grid-row:2;padding:7px 11px}
+#library .rotation{grid-column:1;grid-row:2;margin-left:0}
+#library .rotation select{flex:1}
+}
+@media(max-width:620px){
+#library label{font-size:13px}#library label.rotation{font-size:0;gap:0}
+#library select{font-size:13px;min-height:38px;padding:6px;width:100%}
+#library button{padding:7px 9px;font-size:13px;gap:5px;min-height:38px}
+#pin{min-width:79px}
+h1{font-size:clamp(31px,9vw,47px);letter-spacing:-1px}
+#sky{height:164px;padding:16px}
+#status{font-size:12px}
+.eyebrow{font-size:10px;letter-spacing:1.5px}
+#toast{top:auto;bottom:8px}
+}
+@media(max-width:375px){#library button svg{display:none}#pin{min-width:62px}#library{gap:5px}#library select{font-size:12px}}
 </style>
 </head>
 <body>
 <main>
 <header>
-<div class="brand"><svg viewBox="0 0 38 32" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"><path d="M2 12 Q9 3 18 9 T36 6 M2 20 Q9 11 18 17 T36 14 M2 28 Q9 19 18 25 T36 22"/></svg>Tides<small>Acoustic score</small></div>
+<div class="brand"><svg viewBox="0 0 38 32" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"><path d="M2 12 Q9 3 18 9 T36 6 M2 20 Q9 11 18 17 T36 14 M2 28 Q9 19 18 25 T36 22"/></svg>Tides<small>Soundtrack library</small></div>
 <div class="row">
-<div class="pick">Theme<input aria-label="Theme number" id="seed" inputmode="numeric" type="text" pattern="[0-9]*" maxlength="6" value="71"><button type="button" id="fresh" aria-label="New theme" title="Generate a new theme"><span>New theme</span></button></div>
+<div class="pick">Version<input aria-label="Version number" id="seed" inputmode="numeric" type="text" pattern="[0-9]*" maxlength="6" value="71"><button type="button" id="fresh" aria-label="New variation" title="Vary this piece"><span>Vary</span></button></div>
 <button id="export" title="Export 32 bars of the current mood as MIDI" aria-label="Export MIDI"><span>Export MIDI</span></button>
 </div>
 </header>
@@ -135,7 +168,7 @@ details a{color:var(--accent)}
 <canvas aria-hidden="true"></canvas>
 <div id="toast" aria-live="polite"></div>
 <div class="eyebrow" id="badge">Ready to play</div>
-<h1 id="title">Calm</h1>
+<h1 id="title">Tides</h1>
 <div id="status" role="status">Press Play or choose a mood.</div>
 <div id="progress" aria-hidden="true"><i></i></div>
 </div>
@@ -150,6 +183,15 @@ details a{color:var(--accent)}
 <label class="control" id="sound"><input aria-label="Volume" id="volume" type="range" min="0" max="100" value="76"></label>
 </div>
 </div>
+</div>
+<div id="library">
+<label>Piece <select id="piece" aria-label="Piece"></select></label>
+<button id="skip" title="Hear another piece without changing the mood">Next piece</button>
+<button id="pin" title="Keep this piece and version when you play again" aria-pressed="false">Pin</button>
+<label class="rotation">Change piece<select id="rotate" aria-label="Change piece automatically">
+<option value="8">Every 20 sec</option><option value="16">Every 40 sec</option>
+<option value="32" selected>Every 80 sec</option><option value="64">Every 160 sec</option>
+<option value="0">On new play</option></select></label>
 </div>
 <div id="timing">
 <label for="length">Tour passage<select id="length" aria-label="Tour passage length">
@@ -167,9 +209,9 @@ details a{color:var(--accent)}
 <details><summary>Solo instruments &amp; musical details</summary>
 <div id="parts"></div>
 <p id="now"></p>
-<p>Each theme number creates a new melody. Choose a mood to change its harmony, rhythm and instruments. Stop and play again to hear the first variation. Quiet lets the music fade while reactions still work.</p>
+<p>Each piece has its own melody. Next piece changes the music and keeps the mood. Vary changes the version. Pin keeps the selected piece and version on repeat, even after Stop. Pause always keeps your place.</p>
 <p>Export saves the first 32 bars of the current variation as editable MIDI tracks. Your editor supplies its own sounds. Live reactions, transitions, mix settings and pitch effects stay in the player.</p>
-<p>Tour passage sets the time in each mood. Manual choices last until you switch. Transition sets how long the old and new moods blend. Reaction sets the length of each cue, with a little extra time for the notes to ring out.</p>
+<p>Play shuffles through the library. Auto tour holds one piece to compare moods. Tour passage sets the time in each mood. Quiet leaves room for reactions. Transition sets how long the old and new moods blend. Reaction sets the length of each cue, with a little extra time for the notes to ring out.</p>
 <p>Recorded instruments from <a href="https://versilian-studios.com/vsco-community/" target="_blank" rel="noopener noreferrer">Versilian Studios · VSCO 2 Community Edition</a> (CC0). The bell part combines marimba and glockenspiel.</p>
 </details>
 </main>

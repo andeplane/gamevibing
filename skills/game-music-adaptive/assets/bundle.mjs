@@ -9,7 +9,7 @@ for(const sample of bank.samples) {
   if(!/^[a-z]+-\d+\.mp3$/.test(sample.file))throw Error('Unexpected recording path');
   sample.data=readFileSync(new URL('recordings/'+sample.file,import.meta.url)).toString('base64');
 }
-const scripts=['score','midi','ensemble','director','sea','tides'].map(id=>{
+const scripts=['pieces','playlist','score','midi','ensemble','director','sea','tides'].map(id=>{
   const file=read(id+'.mjs').replace('const embedded = null;',()=> 'const embedded = '+JSON.stringify(bank)+';');
   const names=[...file.matchAll(/^export (?:const|(?:async )?function) (\w+)/gm)].map(m=>m[1]);
   const code=file.replace(/^import (\{[^\n]+\}) from '\.\/(\w+)\.mjs';/gm,'const $1=modules.$2;')
