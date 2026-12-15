@@ -149,6 +149,14 @@ export function compose(id, seed, bar, visit = 0) {
     }
   }
 
+  // A breathing space with a quiet cadence. Hold the fifth into the next bar.
+  if(breath && !tension) {
+    put('strings',.03,6.38,fold(chord(4),55,66),.45);
+    put('strings',.15,5.86,fold(chord(0),58,69),.33);
+    put('harp',.13,3.82,fold(chord(0),56,67),.43);
+    put('piano',2.88,3.42,fold(chord(4),62,73),.34);
+  }
+
   const figures = form===1 ? [0,7,4,11] : form===3 ? [0,2,7,4] : [0,4,7,9];
   const turn = rng()<.5;
   for (let t=0; t<6; t++) {
@@ -215,24 +223,51 @@ export function compose(id, seed, bar, visit = 0) {
   return notes.sort((a,b)=>a.at-b.at);
 }
 
-export function accent(key, id, seed, bar, visit=0) {
-  if (!Object.hasOwn(cues,key)) throw Error('Unknown cue');
-  const {root,scale}=harmony(id,seed,bar,visit);
-  const d = n => fold(degree(scale,root+n),61,88);
-  const leap = theme(seed)[0][1];
-  const gestures = {
-    discovery:['bells',[d(0),d(leap),d(4),d(7)],.32],
-    secret:['harp',[d(9),d(7),d(4),d(8),d(9)],.23],
-    reward:['bells',[d(7),d(11)],.20],
-    warning:['cello',[50,51,50],.42],
-    surprise:['piano',[50,63,74,87],.095],
-    escape:['harp',[d(7),d(4),d(2),d(0)],.18],
-    loss:['piano',[d(2),d(0),d(0)-5,d(0)-12],.45],
-    success:['bells',[d(0),d(2),d(4),d(7),d(9)],.28],
+// Prefer shared chord tones in a narrow register. Without a common tone,
+// resolve the closest voice by step. A key change may need a fresh attack.
+export function pivotNotes(from,to,seconds) {
+  if(from.id==='quiet')return [];
+  const chord=({id,seed,bar,visit})=>{
+    const {root,scale}=harmony(id,seed,bar,visit);
+    return [0,4,2].map(delta=>mod(degree(scale,root+delta)+transpose(seed),12));
   };
-  const [voice, pitches, interval] = gestures[key];
-  return pitches.map((midi,i)=>({voice,at:i*interval,len:i===pitches.length-1 ? 1.4 : interval*.96,
-    midi:midi+transpose(seed),velocity:(i===0 || i===pitches.length-1 ? .97 : .8)*(key==='loss' ? .7 : 1)}));
+  const a=chord(from);
+  const b=to.id==='quiet' ? a : chord(to);
+  const shared=a.filter(x=>b.includes(x));
+  const distance=(x,y)=>Math.min(mod(x-y,12),mod(y-x,12));
+  const nearest=Math.min(...b.flatMap(x=>a.map(y=>distance(x,y))));
+  const keys=shared.length ? shared : [b.find(x=>a.some(y=>distance(x,y)===nearest))];
+  return keys.slice(0,2).map((pitch,i)=>({
+    voice:i ? 'cello' : 'strings',midi:fold(48+pitch,i ? 43 : 55,i ? 54 : 66),
+    at:0,len:seconds/unit,velocity:i ? .29 : .52,
+  }));
+}
+
+// Durations refer to the written cue. The natural release continues beyond it.
+// Scale the rhythm while keeping the first note on the event.
+export function accent(key, id, seed, bar, visit=0, seconds=barTime) {
+  if(!Object.hasOwn(cues,key) || !(seconds>=1.25 && seconds<=5))throw Error('Invalid cue');
+  const {root,scale}=harmony(id,seed,bar,visit);
+  const d=n=>fold(degree(scale,root+n),58,86);
+  const leap=theme(seed)[0][1];
+  const gestures={
+    discovery:['harp',[d(0),d(leap),d(4),d(7)],[0,.13,.29,.54],'bells',d(9)],
+    secret:['harp',[d(9),d(7),d(4),d(8),d(9)],[0,.085,.22,.46,.61],'piano',d(0)],
+    reward:['bells',[d(7),d(11),d(9)],[0,.11,.48],'harp',d(4)],
+    warning:['cello',[50,51,50],[0,.18,.39],'piano',45],
+    surprise:['piano',[d(0)-12,d(4),d(7),d(11)],[0,.04,.11,.29],'strings',d(4)],
+    escape:['harp',[d(7),d(4),d(2),d(0)],[0,.10,.25,.5],'piano',d(0)-12],
+    loss:['piano',[d(2),d(0),d(0)-5,d(0)-12],[0,.19,.36,.58],'cello',d(0)-12],
+    success:['bells',[d(0),d(2),d(4),d(7),d(9)],[0,.1,.21,.38,.55],'harp',d(7)],
+  };
+  const [voice,pitches,times,answer,reply]=gestures[key];
+  const span=seconds/unit;
+  const notes=pitches.map((midi,i)=>({
+    voice,at:times[i]*span,len:((times[i+1]??1)-times[i])*span,
+    midi:midi+transpose(seed),velocity:(i===0 ? .86 : i===pitches.length-1 ? .76 : .61)*(key==='loss' ? .78 : 1),
+  }));
+  notes.push({voice:answer,at:span*.62,len:span*.38,midi:reply+transpose(seed),velocity:.48});
+  return notes;
 }
 
 export function arrangement(id, seed, count=32, visit=0) {

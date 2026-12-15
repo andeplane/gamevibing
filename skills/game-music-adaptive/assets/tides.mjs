@@ -1,5 +1,5 @@
 import {moods,cues,events,voices,tour,bpm,barTime,arrangement} from './score.mjs';
-import {ensemble} from './ensemble.mjs';
+import {ensemble,loadBank} from './ensemble.mjs';
 import {director} from './director.mjs';
 import {encodeMidi} from './midi.mjs';
 import {sea} from './sea.mjs';
@@ -25,7 +25,7 @@ const icon=id=>'<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor
   (['play','stop'].includes(id)?'currentColor':'none')+'"><path d="'+shapes[id]+'"/></svg>';
 for(const k of ['fresh','export','stop','tour','quiet','sound'])el(k).insertAdjacentHTML('afterbegin',icon(k));
 
-let ctx, band, music, timer, ticket=0, unlocking, lastArt;
+let loading, ctx, band, music, timer, ticket=0, unlocking, lastArt;
 let target='calm', previous='calm', seed=71, touring=false, solo=null, message;
 const buttons=new Map([['quiet',el('quiet')]]);
 const vbtn=new Map();
@@ -52,6 +52,21 @@ for(const role of voices) {
   });
   vbtn.set(role,b);
 }
+function timing(){
+  return {tourBars:Number(el('length').value),transitionSeconds:Number(el('blend').value),
+    cueSeconds:Number(el('cue').value)};
+}
+for(const id of ['length','blend','cue']){
+  el(id).onchange=()=>{
+    music?.setTiming(timing());
+    try{localStorage.setItem('tides-timing-'+id,el(id).value)}catch{}
+    draw();
+  };
+  try{
+    const value=localStorage.getItem('tides-timing-'+id);
+    if([...el(id).options].some(o=>o.value===value))el(id).value=value;
+  }catch{}
+}
 function updateMix() {
   for(const k of ['volume','energy'])el(k).style.setProperty('--val',el(k).value+'%');
   band?.mix(el('energy').value/100,solo,el('volume').value/100);
@@ -73,16 +88,18 @@ function draw() {
   const label=unlocking?'Starting':active?'Pause':ctx?'Resume':'Play';
   if(!el('play').firstElementChild || el('play').textContent!==label)el('play').innerHTML=icon(active?'pause':'play')+label;
   el('play').disabled=!!unlocking;
-  el('stop').disabled=!ctx;
+  el('stop').disabled=!ctx && !unlocking;
   el('export').disabled=id==='quiet';
   put('title',m.name);
   put('badge',!ctx?'Ready to play':!active?'Paused':touring?'Auto tour':'Now playing');
   const queued=live && (id!==target || live.seed!==seed);
-  const status=queued ? ('Next bar  →  '+moods[target].name+(live.seed!==seed?' · Theme '+seed:'')) :
+  const toGo=touring && live ? Math.max(1,Math.ceil(s.next-ctx.currentTime+
+    (s.timing.tourBars-1-(live.position-s.routeStart)-(s.pending ? 1 : 0))*barTime)) : 0;
+  const status=unlocking && !music ? 'Preparing the instruments…' : queued ? ('Next bar  →  '+moods[target].name+(live.seed!==seed?' · Theme '+seed:'')) :
     !ctx ? 'Press Play or choose a mood.' :
     !active ? 'Resume when you’re ready.' :
     solo ? 'Solo · '+solo+'   /   Choose again to clear' :
-    touring ? 'Next  →  '+moods[tour[(tour.indexOf(id)+1)%tour.length]].name :
+    touring ? 'Next  →  '+moods[tour[(tour.indexOf(id)+1)%tour.length]].name+(toGo?' in '+toGo+'s':'') :
     id==='quiet' ? 'Music is resting. Try a reaction.' : m.hint+'   /   Theme '+seed;
   put('status',status);
   put('now','Theme '+(live?.seed??seed)+' · 6/8 · 72 BPM · Variation '+((live?.visit??0)+1)+' · Bar '+((live?.bar??0)+1));
@@ -101,6 +118,7 @@ function draw() {
 }
 function stop() {
   ticket++;
+  loading?.abort();loading=undefined;
   clearInterval(timer);
   unlocking=null;
   music?.dispose(); band?.dispose();
@@ -125,9 +143,14 @@ async function start() {
       if(mine!==ticket)return false;
       if(document.hidden){stop();return false}
       if(!music) {
-        band=ensemble(ctx,ctx.destination);
+        loading=new AbortController();
+        const bank=await loadBank(ctx,loading.signal);
+        if(mine!==ticket)return false;
+        loading=undefined;
+        if(document.hidden){stop();return false}
+        band=ensemble(ctx,ctx.destination,bank);
         updateMix();
-        music=director(ctx,band.play,{mood:target,seed,onLate:e=>console.warn('Audio gap',e)});
+        music=director(ctx,band.play,{mood:target,seed,timing:timing(),onTransition:band.transition,onLate:e=>console.warn('Audio gap',e)});
         music.setTour(touring);
         music.start();
         timer=setInterval(()=>{music.pump();draw()},40);
@@ -144,6 +167,7 @@ async function start() {
   return unlocking;
 }
 async function pause() {
+  if(unlocking){stop();return}
   if(!ctx || ctx.state!=='running')return;
   const mine=ticket;
   try{await ctx.suspend()}catch{if(mine===ticket)stop()}
@@ -205,6 +229,14 @@ new ResizeObserver(()=>{lastArt=null;draw()}).observe(canvas);
 // Game events never unlock or resume audio on the player's behalf.
 window.tides=Object.freeze({
   start,pause,stop,
+  setTiming(values){
+    const controls={tourBars:'length',transitionSeconds:'blend',cueSeconds:'cue'};
+    const keys=Object.keys(values);
+    if(!keys.every(k=>Object.hasOwn(controls,k) && [...el(controls[k]).options].some(o=>o.value===String(values[k]))))
+      throw Error('Choose values available in the timing controls');
+    for(const k of keys)el(controls[k]).value=String(values[k]);
+    music?.setTiming(timing());draw();return true;
+  },
   setMood(id){if(!music)return false;music.setMood(id);draw();return true},
   react(id){if(!music?.react(id))return false;notice(cues[id]);return true},
   handle(event){

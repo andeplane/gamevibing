@@ -1,19 +1,58 @@
-// Small, asset-free audition instruments. Replace this adapter with a sampler
-// or MIDI output without changing either the composer or the game logic.
-import { voices, unit } from './score.mjs';
+// Offline-capable VSCO 2 CE sampler. Source, edits and root mapping live in
+// recordings/index.json. The portable build inlines the same compressed files.
+import { voices, unit, pivotNotes } from './score.mjs';
+
+const embedded = null;
+async function local(file,signal) {
+  const r=await fetch('./recordings/'+file,{signal});
+  if(!r.ok) throw Error('Missing recording '+file);
+  return r;
+}
+
+export async function loadBank(ctx,signal) {
+  const index=embedded ?? await (await local('index.json',signal)).json();
+  const bank={};
+  let cursor=0;
+  async function decode() {
+    while(cursor<index.samples.length) {
+      signal?.throwIfAborted();
+      const {voice,root,file,data}=index.samples[cursor++];
+      let bytes;
+      if(data) {
+        const s=atob(data), a=new Uint8Array(s.length);
+        for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
+        bytes=a.buffer;
+      } else bytes=await (await local(file,signal)).arrayBuffer();
+      const buffer=await ctx.decodeAudioData(bytes);
+      signal?.throwIfAborted();
+      if(!buffer.length) throw Error('Empty recording '+file);
+      (bank[voice]??=[]).push({root,buffer});
+    }
+  }
+  await Promise.all(Array.from({length:4},decode));
+  for(const role of [...voices,'short','wood']){
+    if(!bank[role]?.length)throw Error('Missing instrument '+role);
+    bank[role].sort((a,b)=>a.root-b.root);
+  }
+  return bank;
+}
 
 const patches = {
-  // gain, pan, attack, release, harmonic amplitudes
-  piano: [.145,-.12,.008,.45,[1,.45,.15,.085,.05,.025,.03,.01]],
-  harp: [.122,.28,.006,.43,[1,.32,.42,.07,.06,.04,.02]],
-  strings: [.072,-.25,.36,.53,[1,.57,.34,.18,.21,.1,.065,.04,.04,.023,.016]],
-  cello: [.109,.16,.074,.26,[1,.61,.29,.41,.16,.13,.09,.05,.095,.04,.02,.014]],
-  bells: [.09,.32,.012,.56,[1,.07,.04,.01]],
-  bass: [.119,0,.052,.25,[1,.42,.24,.14,.08,.04,.025]],
-  drums: [.25,0,.005,.09,[1]],
+  // level, pan, attack, release, low-pass corner
+  piano:   [.84,-.12,.004,1.12,5500],
+  harp:    [.74,.26,.005,1.35,5200],
+  strings: [.37,-.22,.19,1.24,3600],
+  cello:   [.49,.14,.085,1.1,3100],
+  short:   [.55,.14,.009,.39,3700],
+  bells:   [.19,.20,.019,1.75,3500],
+  wood:    [.54,.22,.012,1.44,3700],
+  bass:    [.54,0,.085,.55,1600],
+  drums:   [.83,0,.005,.38,3600],
 };
+const clamp=x=>Math.max(0,Math.min(1,x));
 
-export function ensemble(ctx, output) {
+export function ensemble(ctx, output, bank) {
+  if(!bank)throw Error('Load the recordings before creating the ensemble');
   const gain = (value,dest) => {
     const node=ctx.createGain();
     node.gain.value=value;
@@ -22,7 +61,7 @@ export function ensemble(ctx, output) {
   };
   const master=gain(1,output), dry=gain(1);
   const compressor=ctx.createDynamicsCompressor();
-  compressor.threshold.value=-16;
+  compressor.threshold.value=-13;
   compressor.ratio.value=4;
   compressor.knee.value=10;
   compressor.attack.value=.005;
@@ -34,7 +73,7 @@ export function ensemble(ctx, output) {
   let state=107;
   const noise=()=>{state=(Math.imul(1664525,state)+1013904223)>>>0;return state/2147483648-1};
   const space=ctx.createConvolver();
-  const impulse=ctx.createBuffer(2,Math.ceil(ctx.sampleRate*2.6),ctx.sampleRate);
+  const impulse=ctx.createBuffer(2,Math.ceil(ctx.sampleRate*3.25),ctx.sampleRate);
   for(let ch=0;ch<2;ch++) {
     const data=impulse.getChannelData(ch);
     let low=0;
@@ -44,113 +83,116 @@ export function ensemble(ctx, output) {
     }
   }
   space.buffer=impulse;
-  const wet=gain(.38,compressor);
+  const wet=gain(.42,compressor);
   space.connect(wet);
-  const beatNoise=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*.34),ctx.sampleRate);
-  const data=beatNoise.getChannelData(0);
-  for(let i=0;i<data.length;i++) data[i]=noise();
 
   const parts={}, active=new Set();
+  let entry, bridge;
   for(const role of voices) {
-    const [,pan,,,harmonics]=patches[role];
-    const mix=gain(1);
-    const place=ctx.createStereoPanner();
-    place.pan.value=pan;
+    const mix=gain(1), place=ctx.createStereoPanner();
+    place.pan.value=patches[role][1];
     mix.connect(place);
     place.connect(dry);
-    const send=gain(['bass','drums'].includes(role) ? .16 : 1,space);
-    place.connect(send);
-    const wave=ctx.createPeriodicWave(new Float32Array(harmonics.length+1),new Float32Array([0,...harmonics]));
-    parts[role]={mix,wave};
+    place.connect(gain(['bass','drums'].includes(role) ? .17 : role==='bells' ? 1.48 : 1,space));
+    parts[role]=mix;
   }
 
-  function play(note, origin, accent=false) {
+  // All note times and fades live on the audio clock. A struck sample contains
+  // its own decay. Sustains are long enough to release without looping.
+  function sound(note,origin,cue,role,weight,carry=null) {
     const {voice,at,len,midi,velocity}=note;
-    const part=parts[voice];
-    const [level,,attack,release]=patches[voice];
-    const t=origin+at*unit, duration=len*unit, f=440*2**((midi-69)/12);
-    const v=level*velocity*(accent ? 1.36 : 1);
-    const swell=note.bend && note.bend < -30;
-    const sustained=['strings','cello','bass'].includes(voice);
-    const drum=voice==='drums', hat=drum && midi===42;
+    const [level,,attack,release,cutoff]=patches[role];
+    const t=origin+at*unit;
+    const samples=bank[role];
+    const sample=samples.reduce((a,b)=>Math.abs(b.root-midi)<Math.abs(a.root-midi)?b:a);
+    const rate=role==='drums' ? 1 : 2**((midi-sample.root)/12);
+    const src=ctx.createBufferSource();
+    src.buffer=sample.buffer;
+    src.playbackRate.value=rate;
+    const duration=Math.min(len*unit,src.buffer.duration/rate*.89);
+    const end=Math.min(t+src.buffer.duration/rate-.008,t+duration+release);
+    const sustained=['strings','cello','bass'].includes(role);
+    const strength=level*velocity*weight*(cue?1.13:1);
+    const env=gain(0,parts[voice]);
     const tone=ctx.createBiquadFilter();
-    tone.type=hat ? 'highpass' : 'lowpass';
-    const bright=voice==='strings' ? 4.6 : voice==='cello' ? 6 : voice==='bass' ? 4 : 9;
-    const cutoff=Math.min(12300,Math.max(650,f*bright*(.75+velocity)));
-    tone.frequency.setValueAtTime(hat ? 5900 : cutoff,t);
-    if(!sustained && !drum) tone.frequency.exponentialRampToValueAtTime(Math.max(450,cutoff*.37),t+.24);
-    const env=gain(0,part.mix);
-    tone.connect(env);
-    const end=t+duration+release;
-    const a=swell ? duration*.52 : Math.min(attack,duration*.37);
+    tone.type='lowpass';
+    tone.frequency.value=cutoff*(.64+.48*velocity);
+    tone.Q.value=.1;
+    src.connect(tone);
+    const expression=gain(1,env);
+    tone.connect(expression);
+    if(note.bend) {
+      src.detune.setValueAtTime(0,t);
+      src.detune.linearRampToValueAtTime(note.bend*.43,t+duration);
+    }
+    const peak=t+Math.min(attack,duration*.43);
     env.gain.setValueAtTime(0,t);
-    env.gain.linearRampToValueAtTime(v,t+a);
-    if(sustained) {
-      env.gain.linearRampToValueAtTime(v*.79,t+duration*.57);
-      env.gain.linearRampToValueAtTime(v*.93,t+duration*.84);
-    } else {
-      const decay=drum ? (hat ? .027 : .081) : voice==='harp' ? .36 : voice==='bells' ? .73 : .68;
-      env.gain.setTargetAtTime(0,t+a,decay);
-      env.gain.setValueAtTime(v*Math.exp(-(duration-a)/decay),t+duration);
-    }
-    if(sustained) env.gain.setValueAtTime(v*.93,t+duration);
-    env.gain.exponentialRampToValueAtTime(.00001,end);
-    const nodes=[];
-    const osc=(hz,volume,detune=0,fall=0,stop=end)=>{
-      const o=ctx.createOscillator();
-      o.setPeriodicWave(part.wave);
-      o.frequency.setValueAtTime(hz,t);
-      if(fall) o.frequency.exponentialRampToValueAtTime(fall,t+.089);
-      o.detune.setValueAtTime(detune,t);
-      if(note.bend) o.detune.linearRampToValueAtTime(detune+note.bend,t+duration);
-      if(voice==='piano') {
-        o.detune.setValueAtTime(detune+3.5,t);
-        o.detune.exponentialRampToValueAtTime(.05+detune,t+.084);
+    env.gain.linearRampToValueAtTime(strength,peak);
+    if(sustained)env.gain.linearRampToValueAtTime(strength*.86,t+duration*.72);
+    env.gain.setValueAtTime(strength*(sustained ? .86 : 1),t+duration);
+    // A single exponential to silence spends most of its time nearly inaudible.
+    // Keep the early release audible over the next attack, then end at zero.
+    const off=t+duration, fade=end-off;
+    env.gain.linearRampToValueAtTime(strength*(sustained ? .5 : .57),off+.28*fade);
+    env.gain.exponentialRampToValueAtTime(strength*.047,off+.8*fade);
+    env.gain.linearRampToValueAtTime(0,end);
+
+    if(carry) {
+      // A held pitch from the outgoing harmony releases under the new phrase.
+      expression.gain.setValueAtTime(1,t);
+      expression.gain.setValueAtTime(1,t+carry.duration*.14);
+      expression.gain.linearRampToValueAtTime(0,t+carry.duration);
+      carry.nodes.add(expression);
+    } else if(!cue && entry && t<entry.end) {
+      // Let the common tone lead, then bring back rhythm and low frequencies.
+      const delayed=role==='drums'||role==='short';
+      const floor=entry.silence ? .015 : delayed ? .04 : sustained ? .22 : .4;
+      const begin=entry.start+(delayed ? entry.duration*.26 : 0);
+      const amount=at=>floor+(1-floor)*Math.sin(Math.PI/2*clamp((at-begin)/(entry.end-begin)));
+      expression.gain.setValueAtTime(amount(t),t);
+      for(let i=1;i<=12;i++){
+        const at=t+(entry.end-t)*i/12;
+        expression.gain.linearRampToValueAtTime(amount(at),at);
       }
-      o.connect(gain(volume,tone));
-      nodes.push({o,stop});
+    }
+    active.add(src);
+    src.onended=()=>{
+      active.delete(src);
+      carry?.nodes.delete(expression);
+      src.disconnect();tone.disconnect();expression.disconnect();env.disconnect();
     };
-    if(drum) {
-      const hz=({36:49,41:66,43:79,45:104,76:740})[midi]||100;
-      if(!hat) {
-        osc(hz*(midi===76 ? 1.15 : 2.15),1,0,hz);
-        osc(hz*2.35,.48,0,hz*2.01);
+    src.start(t);
+    src.stop(end+.004);
+  }
+
+  function play(note,origin,cue=false) {
+    const {voice,len,midi}=note;
+    if(voice==='bells') {
+      sound(note,origin,cue,'wood',.9);
+      if(midi>=69) sound(note,origin,cue,'bells',.47);
+    } else if(voice==='drums' && midi===76) {
+      sound(note,origin,cue,'wood',.53);
+    } else {
+      const role=voice==='cello' && len<1.12 ? 'short' : voice;
+      sound(note,origin,cue,role,1);
+    }
+  }
+  function transition(from,to,duration) {
+    const start=to.start;
+    if(bridge && bridge.end>start) {
+      for(const node of bridge.nodes) {
+        const a=node.gain;
+        const progress=clamp(((start-bridge.start)/bridge.duration-.14)/.86);
+        a.cancelScheduledValues(start);
+        a.setValueAtTime(1-progress,start);
+        a.linearRampToValueAtTime(0,start+.28);
       }
-      const n=ctx.createBufferSource();
-      n.buffer=beatNoise;
-      const click=gain(hat ? .25 : .24,tone);
-      click.gain.setValueAtTime(click.gain.value,t);
-      click.gain.exponentialRampToValueAtTime(.0001,t+(hat ? .16 : .034));
-      n.connect(click);
-      nodes.push({o:n,stop:t+.18});
-    } else if(voice==='strings') {
-      osc(f,.53,-6);osc(f,.49,5);osc(f,.25,1);if(swell) osc(f*2,.21,3);
-    } else if(voice==='cello') {
-      osc(f,.78);osc(f,.33,-4);
-    } else if(voice==='bells') {
-      osc(f,.86);osc(f*2.013,.26);osc(f*3.984,.11);
-    } else if(voice==='piano') {
-      osc(f,.76);osc(f,.32,3.4);osc(f*2.006,.11);
-    } else osc(f,1);
-    if(voice==='piano'||voice==='harp') {
-      const n=ctx.createBufferSource(), touch=gain(voice==='piano' ? .19 : .26,tone);
-      n.buffer=beatNoise;
-      touch.gain.setValueAtTime(touch.gain.value,t);
-      touch.gain.exponentialRampToValueAtTime(.0001,t+.056);
-      n.connect(touch);
-      nodes.push({o:n,stop:t+.06});
     }
-    let remaining=nodes.length;
-    for(const {o,stop} of nodes) {
-      active.add(o);
-      o.onended=()=>{
-        active.delete(o);
-        o.disconnect();
-        if(!--remaining) {tone.disconnect();env.disconnect()}
-      };
-      o.start(t);
-      o.stop(stop+.004);
-    }
+    entry={start,duration,end:start+duration,silence:from.id==='quiet'};
+    bridge={...entry,nodes:new Set()};
+    if(entry.silence) return;
+    for(const note of pivotNotes(from,to,duration))
+      sound(note,start,false,note.voice,1,bridge);
   }
 
   function mix(energy=.5, solo=null, volume=.8) {
@@ -159,7 +201,7 @@ export function ensemble(ctx, output) {
     const e=energy;
     const levels={piano:1.15-.37*e,harp:.98-.28*e,strings:.44+e*.85,cello:.48+e*.78,
       bells:.52+1.44*e*(1-e),bass:.46+e*.77,drums:.12+e*1.05};
-    for(const [role,{mix}] of Object.entries(parts))
+    for(const [role,mix] of Object.entries(parts))
       mix.gain.setTargetAtTime(solo ? Number(solo===role) : levels[role],ctx.currentTime,.086);
     master.gain.setTargetAtTime(volume*1.4,ctx.currentTime,.028);
   }
@@ -170,5 +212,5 @@ export function ensemble(ctx, output) {
     space.disconnect();
     space.buffer=null;
   }
-  return {play,mix,dispose};
+  return {play,mix,transition,dispose};
 }

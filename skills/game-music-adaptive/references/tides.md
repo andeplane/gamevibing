@@ -1,6 +1,6 @@
 # Tides • Generating and directing a game score
 
-Tides is a playable example of the whole path from a theme to game events. It makes new notes locally using authored musical rules. It requires no model, game server, sample pack or API key. The small Web Audio instruments are synthesized sketches. Replace the [instrument adapter](../assets/ensemble.mjs) with a sampler or use exported MIDI for production sound.
+Tides is a playable example of the whole path from a theme to game events. It makes new notes locally using authored musical rules. The [instrument adapter](../assets/ensemble.mjs) plays 61 recordings from [Versilian Studios’ VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/), distributed under [CC0](https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/LICENSE). The [sample index](../assets/recordings/index.json) lists source paths, modifications and playback roots. It includes an upright piano, harp, viola section, bowed and short cellos, double bass, marimba, glockenspiel and percussion. No model, API key or external sample download is required.
 
 ## Play it
 
@@ -13,10 +13,16 @@ node bundle.mjs "$HOME/Tides.html"
 
 Open the resulting HTML file in a browser. It contains its own code and works offline. Alternatively serve the assets directory over localhost and open `tides.html`.
 
-1. Press **Auto tour** on a fresh load. Each of twelve moods lasts four bars, or ten seconds. At 0:30 listen for Suspense, at 0:40 for Scary and at 0:50 for Chase. The entire first pass lasts two minutes.
+1. Press **Auto tour**. At the default pace each mood lasts eight bars or 20 seconds, with Suspense at 1:00, Scary at 1:20 and Chase at 1:40. The first pass lasts four minutes. The three timing controls remember your selections when local storage is available.
 2. Select **Calm**, then **Scary**, then **Relief**. The highlight marks the request. The large title changes with playback. Click **Discovery** during a phrase. It adds an immediate musical answer while the bar continues. Use **Quiet** to hear reactions alone after the last release fades.
 3. Hold a mood for at least 32 bars. Move Intensity to change the instrumental balance or solo a part to hear the written rests. Some moods leave out entire parts. Clear Solo to hear the ensemble again.
 4. **New theme** picks a different seed. Enter a previous number and press Enter to recall it. Stop and play again for the first variation. A repeat visit during continuous play can produce another treatment of the same theme.
+
+## Shape the transitions
+
+- **Tour passage** controls the dwell time of each automatically selected mood. Choose 10, 20, 30, 40, 60 or 80 seconds. Changing the setting keeps the current position. Shortening it below elapsed time advances at the next available bar. A manual selection leaves the tour and holds that mood.
+- **Transition** sets a 1.25, 2.5 or 5 second blend. The director commits on the next available downbeat. A string or cello carries a note shared by both chords. When the chords share no pitches, the closest step into the new chord takes its place. The next arrangement eases in with percussion entering last. A second change releases an unfinished bridge. Quiet lets the previous harmony decay and admits reactions.
+- **Reaction** sets a 1.25, 2.5, 3.75 or 5 second musical gesture. The first attack is immediate. A quieter second instrument answers it. The sample and room decay can continue after the phrase. The setting applies to the next trigger.
 
 ## What is generated
 
@@ -32,7 +38,7 @@ node generate.mjs "$HOME/Theme-71" 71 32 3
 
 Arguments are a new directory, theme number, bars per mood and number of variations. This example creates 36 editable mood arrangements, eight short cue previews and a manifest. Quiet has no notes. The previews use the starting Calm harmony. Live cues adapt to the harmony at trigger time. Keep the generator revision and seed together to reproduce a particular score.
 
-The player exports the first 32 bars of the currently audible variation. It preserves note events, timing, velocity and separate active instrument tracks. It omits live reactions, mixer changes, synth envelopes and pitch effects. [midi.mjs](../assets/midi.mjs) uses type 1 MIDI with a General MIDI percussion track on channel 10 when needed. A DAW or GM-compatible renderer can play these files. The separate melodic stem renderer in **game-music-composition** rejects percussion. Filter out `voice === 'drums'` before encoding for that tool and handle percussion separately.
+The player exports the first 32 bars of the currently audible variation. It preserves note events, timing, velocity and separate active instrument tracks. It omits live reactions, transitional voices, mixer changes, sampled timbres and pitch effects. The general MIDI bell role uses celesta in external players. [midi.mjs](../assets/midi.mjs) uses type 1 MIDI with a General MIDI percussion track on channel 10 when needed. A DAW or GM-compatible renderer can play these files. The separate melodic stem renderer in **game-music-composition** rejects percussion. Filter out `voice === 'drums'` before encoding for that tool and handle percussion separately.
 
 ## Send game events
 
@@ -43,6 +49,7 @@ tides.handle('stalked');      // enter Suspense at the next available bar
 tides.react('discovery');     // add a short answer now
 tides.handle('pursuit');      // enter Chase
 tides.setMood('relief');      // request a mood directly
+tides.setTiming({tourBars:16, transitionSeconds:5, cueSeconds:2.5});
 tides.state();                // inspect live, pending and target
 ```
 
@@ -50,16 +57,22 @@ For an actual game, import the director and instruments directly. Use your exist
 
 ```js
 import {director} from './director.mjs';
-import {ensemble} from './ensemble.mjs';
+import {ensemble,loadBank} from './ensemble.mjs';
 
-export function startMusic(context, musicBus, seed) {
-  const band = ensemble(context, musicBus);
+export async function startMusic(context, musicBus, seed, signal) {
+  const bank = await loadBank(context, signal);
+  signal?.throwIfAborted();
+  const band = ensemble(context, musicBus, bank);
   band.mix(.57, null, .76);
-  const score = director(context, band.play, {mood:'calm', seed});
+  const score = director(context, band.play, {
+    mood:'calm', seed, onTransition:band.transition,
+    timing:{tourBars:8, transitionSeconds:2.5, cueSeconds:2.5}
+  });
   score.start();
   const timer = setInterval(score.pump, 40);
   return {
     event: score.handle,
+    setTiming: score.setTiming,
     mood: score.setMood,
     intensity(value) { band.mix(value, null, .76); }, // 0 to 1
     close() { clearInterval(timer); score.dispose(); band.dispose(); }
@@ -67,7 +80,9 @@ export function startMusic(context, musicBus, seed) {
 }
 ```
 
-The [director](../assets/director.mjs) schedules notes on the audio clock. The 40 ms timer feeds a 130 ms look-ahead window. The last request before commitment wins. A change after commitment waits for the following bar. Long stalls re-anchor once. Keep urgent feedback on the game's independent effects bus. Music can be muted, delayed or busy. The example rejects reactions within 190 ms of any reaction and repeats of one reaction within 900 ms.
+Serve the recordings folder beside the example page when using modules. `bundle.mjs` inlines the MP3 data in a single HTML file. The compressed sample folder is about 2.4 MB. Budget the decoded samples separately at the device sample rate. Stop pending loads with an AbortController when leaving a scene. Cache the decoded bank across music changes and keep music separate from the effects bus.
+
+The [director](../assets/director.mjs) schedules notes on the audio clock. The 40 ms timer feeds a 130 ms look-ahead window. The last request before commitment wins. A change after commitment waits for the following bar. Long stalls re-anchor once. Keep urgent feedback on the game's independent effects bus. Music can be muted, delayed or busy. The example rejects reactions within 420 ms of any reaction. It blocks repeats of the same cue for 72% of its original duration.
 
 | Game situation | Example event | Sustained mood |
 | --- | --- | --- |
