@@ -1,6 +1,6 @@
 # gamevibing
 
-**Agent Skills for building great games with coding agents.** 19 skills that work with Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Windsurf, Cline, Roo, Kiro and the other agents supported by [Vercel's skills CLI](https://github.com/vercel-labs/skills), plus a catalog of about 130 tools for world generation, buildings, physics, materials, VFX, voxels, NPCs, characters and performance.
+**Agent Skills for building great games with coding agents.** 22 skills that work with Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Windsurf, Cline, Roo, Kiro and the other agents supported by [Vercel's skills CLI](https://github.com/vercel-labs/skills), plus a catalog of about 130 tools for world generation, buildings, physics, materials, VFX, voxels, NPCs, characters and performance.
 
 Most skills target three.js/WebGPU in the browser, with Godot, Unity, Unreal and 2D notes throughout. Each one is a **decision guide** (what to use when, and when not to), followed by working recipes, the pitfalls models usually hit, and a verification step. Snippets were run or type-checked against three r187, Rapier 0.21 and the other current packages where possible; anything unchecked is marked *(unverified)* or *check docs*.
 
@@ -8,7 +8,7 @@ Most skills target three.js/WebGPU in the browser, with Godot, Unity, Unreal and
 
 Install with [Vercel's skills CLI](https://github.com/vercel-labs/skills); no clone needed:
 ```bash
-# all 19 skills into the current project, for the agents you pick interactively
+# all 22 skills into the current project, for the agents you pick interactively
 npx skills add andeplane/gamevibing
 
 # non-interactive: all skills for Claude Code, Codex, Cursor and Gemini CLI
@@ -74,8 +74,19 @@ claude mcp add --transport http context7 https://mcp.context7.com/mcp   # curren
 | [game-art-review](skills/game-art-review/SKILL.md) | quality | References, deterministic captures, critic agent, common "AI-look" defects |
 | [game-debug-tools](skills/game-debug-tools/SKILL.md) | quality | `window.__game` hooks, `render_game_to_text`, debug panels (ImGui-style), Playwright play harness |
 | [game-audio](skills/game-audio/SKILL.md) | extra | Howler/Tone/ZzFX, spatial audio, adaptive music, ElevenLabs/Suno, unlocking audio on first input |
+| [game-music-composition](skills/game-music-composition/SKILL.md) | music | Compose editable MIDI parts, arrange variations and render synchronized stems with release tails |
+| [game-music-adaptive](skills/game-music-adaptive/SKILL.md) | music | Mix instruments live and vary the next phrase using a shared clock and playback history |
+| [game-music-review](skills/game-music-review/SKILL.md) | quality | Audit stems, transitions, repetition, memory, pause and independent mute controls |
 | [game-2d](skills/game-2d/SKILL.md) | extra | Phaser 4/Pixi 8/KAPLAY/Excalibur, Tiled/LDtk, pixel-art pipeline, AI sprites, 2D physics |
 | [game-multiplayer](skills/game-multiplayer/SKILL.md) | extra | Colyseus/PartyServer/Geckos/Nakama, prediction + reconciliation, rollback, lockstep, Cloudflare |
+
+## Try adaptive music
+
+```sh
+npx skills add andeplane/gamevibing --skill game-music-composition --skill game-music-adaptive --skill game-music-review
+```
+
+[Render four original phrases](skills/game-music-composition/references/render.md) with a General MIDI SoundFont, then [open the audition player](skills/game-music-adaptive/references/audition.md). Hold intensity still to hear the tune change, move it to change the instrumentation mid-phrase, then solo a part. Use the [review checklist](skills/game-music-review/SKILL.md) to test joins and longer sessions. The [research notes](docs/adaptive-music.md) explain the design, sources and limits of the example.
 
 ## Principles
 

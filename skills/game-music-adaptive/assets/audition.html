@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Four phrases · GameVibing</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0 auto;background:#101f22;color:#f8eedb;font:16px/1.55 system-ui,sans-serif;max-width:740px;padding:clamp(16px,6vw,50px)}
+  header,section,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  header{letter-spacing:.12em;text-transform:uppercase;font-size:11px;color:#a3cdc7;border-bottom:1px solid #375254;padding-bottom:16px}
+  h1{font:normal clamp(40px,8vw,68px)/1.1 Georgia,serif;letter-spacing:-.04em;margin:30px 0 10px}
+  p,small{color:#b9c9c7}
+  p{margin:0 0 20px}
+  button{font:inherit;font-weight:600;border:1px solid #678a88;border-radius:6px;padding:9px 14px;background:transparent;color:inherit;cursor:pointer}
+  #play{min-width:98px;min-height:48px}button:disabled{opacity:.55}
+  button[aria-pressed=true],#play{background:#f5ce85;color:#101f22;border-color:transparent}
+  section{padding:16px 0 24px;flex-wrap:wrap}
+  input{width:100%;margin:14px 0 18px;accent-color:#f5ce85;cursor:pointer}
+  .row{min-height:52px;border-top:1px solid #375254}
+  .row span{width:32%}
+  .row button{font-size:13px}
+  .track{background:#283e42;flex:1;height:5px}
+  .gain{height:100%;background:#7bd2be;transition:width .15s}
+  output{color:#f5ce85}
+  #status{min-height:25px;margin:18px 0 5px;font:15px/1.4 ui-monospace,monospace}
+</style>
+<header>GameVibing <span>Music study</span></header>
+<h1>Four phrases</h1>
+<p>Move the slider to change the instrument balance. The tune changes at a four-bar boundary, even if you stay still.</p>
+<section>
+  <button id="play">Play</button>
+  <button id="stop" disabled>Stop</button>
+  <small>6/8 · 12 s per phrase</small>
+</section>
+<label for="drive">Intensity &nbsp; <output id="value"></output></label>
+<input type="range" min="0" max="100" value="20" id="drive">
+<div id="tracks"></div>
+<div role="status" id="status">Ready</div>
+<small id="info">Meters show target gains. Solo any player to hear a part.</small>
+<script type="module">
+import {createScore, layers} from './transport.mjs';
+const el = id => document.getElementById(id);
+const ids = ['reach','arch','turn','rest'];
+const labels = ['Piano','Nylon guitar','Strings','Cello','Celesta'];
+const play=el('play'), stop=el('stop'), drive=el('drive');
+const status=el('status'), info=el('info');
+let context, output, sections, score, solo=-1, visit=0, history=[];
+const rows=labels.map((name,i)=>{
+  const row=document.createElement('div');
+  row.className='row';
+  row.innerHTML='<span></span><div class="track"><div class="gain"></div></div><button aria-pressed="false">Solo</button>';
+  row.querySelector('span').textContent=name;
+  const button=row.querySelector('button');
+  button.setAttribute('aria-label','Solo '+name);
+  button.onclick=()=>{solo=solo===i?-1:i; update()};
+  el('tracks').append(row);
+  return row;
+});
+function update(){
+  el('value').textContent=drive.value+'%';
+  const values=layers(Number(drive.value)/100).map((g,i)=>solo===-1||solo===i?g:0);
+  rows.forEach((row,i)=>{
+    row.querySelector('.gain').style.width=values[i]*100+'%';
+    row.querySelector('button').setAttribute('aria-pressed',String(solo===i));
+  });
+  score?.setLevels(values,0.35);
+  return values;
+}
+drive.oninput=update;
+update();
+let generation=0, pending;
+async function load(id, ctx, signal){
+  async function get(file){
+    const response=await fetch('./phrases/'+id+'/'+file,{signal});
+    if(!response.ok) throw Error('Missing '+id+'/'+file);
+    return response;
+  }
+  const m=await (await get('manifest.json')).json();
+  if(m.stems.length!==labels.length || m.stems.some((part,i)=>part.name!==labels[i] || !/^\d+\.wav$/.test(part.file)))
+    throw Error('Check track order and names in '+id);
+  const buffers=[];
+  for(const part of m.stems){
+    const bytes=await (await get(part.file)).arrayBuffer();
+    signal.throwIfAborted();
+    const b=await ctx.decodeAudioData(bytes);
+    signal.throwIfAborted();
+    const expected=Math.round((m.bodyFrames+m.tailFrames)*b.sampleRate/m.sampleRate);
+    if(b.length!==expected || b.numberOfChannels!==2) throw Error('Check decoded shape in '+id);
+    buffers.push(b);
+  }
+  return {id, next:ids.filter(x=>x!==id), buffers, sampleRate:ctx.sampleRate,
+    bodyFrames:Math.round(m.bodyFrames*ctx.sampleRate/m.sampleRate)};
+}
+function dispose(){
+  generation++;
+  pending?.abort();
+  pending=undefined;
+  score?.dispose();
+  output?.disconnect();
+  if(context && context.state!=='closed') context.close().catch(console.error);
+  context=output=sections=score=undefined;
+  play.disabled=false;
+  info.textContent='Meters show target gains. Solo any player to hear a part.';
+  stop.disabled=true;
+  play.textContent='Play';
+}
+play.onclick=async()=>{
+  if(document.hidden) return;
+  const ticket=++generation;
+  pending=new AbortController();
+  const {signal}=pending;
+  play.disabled=true;
+  stop.disabled=false;
+  try{
+    if(!context){
+      context=new AudioContext();
+      output=context.createGain();
+      output.gain.value=1;
+      output.connect(context.destination);
+    }
+    if(score && context.state==='running'){
+      await context.suspend();
+      if(ticket!==generation) return;
+      play.textContent='Resume';
+      return;
+    }
+    await context.resume();
+    if(ticket!==generation) return;
+    if(!sections){
+      const ready=[];
+      for(const id of ids){
+        status.textContent='Loading '+id+'…';
+        ready.push(await load(id, context, signal));
+        if(ticket!==generation) return;
+      }
+      sections=ready;
+    }
+    if(document.hidden){dispose();return}
+    if(!score){
+      const seed=++visit;
+      score=createScore({context,output,sections,seed,history,onSchedule:event=>{
+        const {id,start,late}=event;
+        status.textContent='Scheduled '+id+' at '+start.toFixed(2)+' s'+(late?' · late':'');
+        history=[...history,id].slice(-2);
+        info.textContent='Visit '+seed+' · '+Math.round(4*sections.flatMap(s=>s.buffers).reduce((n,b)=>n+b.length*b.numberOfChannels,0)/1048576)+' MiB decoded';
+        console.info('phrase',event);
+      }});
+      score.start(update());
+    }
+    play.textContent='Pause';
+  }catch(err){
+    if(ticket!==generation) return;
+    dispose();
+    status.textContent=err.message;
+  }finally{
+    if(ticket===generation){pending=undefined;play.disabled=false}
+  }
+};
+stop.onclick=()=>{dispose();status.textContent='Stopped'};
+document.addEventListener('visibilitychange',async()=>{
+  if(!document.hidden || !context) return;
+  if(pending){
+    dispose();
+    status.textContent='Interrupted. Press Play when ready.';
+    return;
+  }
+  const ticket=++generation;
+  play.disabled=true;
+  try{
+    if(context.state==='running') await context.suspend();
+    if(ticket===generation) play.textContent='Resume';
+  }catch(err){
+    if(ticket===generation){dispose();status.textContent=err.message}
+  }finally{
+    if(ticket===generation) play.disabled=false;
+  }
+});
+</script>
+</html>

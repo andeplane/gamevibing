@@ -5,7 +5,9 @@ description: Load when adding sound effects, music, ambience or 3D/spatial audio
 
 # Game audio: playback, mixing, adaptive music, sourcing
 
-Audio is the cheapest polish. A game with good audio and simple art feels better than one with good art and silence. The agent can't hear, though. So every sound must also be **observable in text** (an event log and bus levels), or it isn't verifiable.
+Record event names, timestamps and bus levels. Audition the result when audio playback is available. A correct event trace can still conceal a click or an exhausting loop.
+
+Use **game-music-composition** for editable notes and rendered stems, **game-music-adaptive** for the playback system and **game-music-review** to test a score in context. This skill covers the audio graph they plug into.
 
 ## 1. When to use what
 
@@ -108,37 +110,27 @@ engine.play();                     // only audible once audio.ctx is running (ge
 ```
 For hundreds of short one-shots (bullets, footsteps), don't create a `PositionalAudio` per shot. Keep a pool of ~16 and reuse the nearest-to-listener ones. Or compute pan and attenuation yourself and call `audio.play(name, { pan, volume })`.
 
-### C. Adaptive music: vertical layers on one clock, bar-quantized stingers
+### C. Adaptive music and bar-aligned accents
+
+Start all parts of a phrase at the same future time on the shared context. Change their gains smoothly while the phrase plays. At a musical exit, choose a compatible next phrase using playback history. The next start is the previous start plus its **musical** duration. A 12-second phrase with two seconds of release advances at 12 seconds and rings until 14. Reserve `loop = true` for material with a tested seamless loop region. The **game-music-adaptive** skill includes a working Web Audio transport and player.
+
+For an optional accent on the next bar of a constant-tempo passage, use the same clock and the planned downbeat. Supply the tempo and beats per bar in matching units. Keep a handle so the owner can cancel the accent during teardown.
+
 ```ts
-export class LayeredMusic {
-  private layers: GainNode[] = []; private t0 = 0;
-  constructor(private bpm: number, private beatsPerBar = 4) {}
-  start(stems: AudioBuffer[], levels: number[]) {          // stems: same length, same tempo, loop at bar edges
-    const ctx = audio.ctx; this.t0 = ctx.currentTime + 0.1;
-    this.layers = stems.map((buf, i) => {
-      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-      const g = ctx.createGain(); g.gain.value = levels[i] ?? 0;
-      src.connect(g).connect(audio.music); src.start(this.t0);   // same start time = sample-locked
-      return g;
-    });
-  }
-  /** e.g. explore [1,0,0,0], combat [1,1,1,0.6]. Fade ~2s. */
-  setLevels(levels: number[], fade = 2) {
-    const t = audio.ctx.currentTime;
-    levels.forEach((v, i) => { const g = this.layers[i].gain; g.cancelScheduledValues(t); g.setTargetAtTime(v, t, fade / 3); });
-  }
-  nextBar(): number {
-    const bar = (60 / this.bpm) * this.beatsPerBar, el = audio.ctx.currentTime - this.t0;
-    return this.t0 + Math.ceil(el / bar) * bar;
-  }
-  stinger(buf: AudioBuffer) {             // victory/hit stinger lands on the next downbeat
-    const s = audio.ctx.createBufferSource(); s.buffer = buf; s.connect(audio.music); s.start(this.nextBar());
-  }
+function accent(bus: GainNode, clip: AudioBuffer, origin: number, bpm: number, beatsPerBar: number) {
+  const ctx = bus.context;
+  const bar = beatsPerBar * 60 / bpm;
+  const count = Math.max(0, Math.ceil((ctx.currentTime + 0.05 - origin) / bar));
+  const src = ctx.createBufferSource();
+  src.buffer = clip;
+  src.connect(bus);
+  src.onended = () => src.disconnect();
+  src.start(origin + count * bar);
+  return src;
 }
 ```
-- Drive levels from a smoothed game "intensity" value (enemies near, health low), with hysteresis. Don't drive them from per-frame raw values, or the music flutters.
-- Horizontal changes (explore → boss) should switch at `nextBar()` with a 1-bar crossfade, or use a transition stinger.
-- Godot equivalent: `AudioStreamSynchronized` (stems, per-stream volume) inside an `AudioStreamInteractive` (clips + transition table, with "on next bar" transitions).
+
+Keep time-critical feedback immediate on the effects bus. In Godot, combine synchronized layers with interactive clips and choose permitted exits in the transition table.
 
 ### D. Howler quick path (Phaser-free 2D games, menus)
 ```ts
@@ -182,7 +174,7 @@ await save(await el.music.compose({ prompt: "tense synthwave combat loop, 120 bp
 
 ### G. Asset prep (ffmpeg)
 ```bash
-# loudness-normalize (music ≈ -16 LUFS, SFX peak ≤ -1 dBTP), then encode Opus + AAC fallback
+# Example delivery target for a finished stereo mix. Keep relative stem levels intact.
 ffmpeg -i in.wav -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 48000 norm.wav
 ffmpeg -i norm.wav -c:a libopus -b:a 96k out.webm && ffmpeg -i norm.wav -c:a aac -b:a 128k out.m4a
 ffmpeg -i out.webm -af ebur128 -f null - 2>&1 | grep -E "I:|Peak"     # verify
@@ -218,11 +210,11 @@ Cross-reference: `game-asset-pipeline` (provenance file, licence tracking).
 ## 5. Verification
 
 1. **Event log:** expose `window.__game.audio = () => ({ state: audio.ctx.state, voices, musicGain: audio.music.gain.value, last: audio.log.slice(-10) })`. After scripted input (jump, collect coin), assert the expected names appear in `last`.
-2. **Unlock test (Playwright):** load the page, assert `state === "suspended"`, click the canvas, then assert `"running"`. For headless CI audio, launch Chromium with `--autoplay-policy=no-user-gesture-required`.
-3. **Adaptive music:** set intensity high, step 3 s, assert layer gains ≈ target (±0.05). Assert stinger start times are multiples of the bar length from `t0`.
-4. **Assets:** a CI script runs `ebur128` on every music file (−18…−14 LUFS) and checks SFX true peak ≤ −1 dBTP. It fails on files missing from `AUDIO_SOURCES.md`.
-5. **Loop seam:** render a loop twice in an `OfflineAudioContext`, then check |sample[end] − sample[0]| is small and the RMS doesn't dip at the boundary.
-6. **Human pass:** ask the user to listen. List exactly which events should sound, so they can report what's missing.
+2. **Unlock** — Test the default autoplay policy in a fresh session. A player gesture should enable playback. Exercise both returning from background and stopping during an outstanding load.
+3. **Adaptive music** — Sweep intensity in both directions. Check the gains settle as intended, the current phrase keeps playing and accents align to their scheduled downbeats.
+4. **Assets** — Check loudness and true peak on representative mixes, including overlapping releases. Preserve the authored balance across stems. Record sources in `AUDIO_SOURCES.md`.
+5. **Loop seam** — Render across each permitted join. Look for discontinuities and dips, then listen to each transition through the full release.
+6. **Listening** — Record a quiet stretch and a busy one. Identify any masked warnings and the first recognizable repeat. Name any speakers or devices left untested.
 
 ## 6. Install instead of reinventing
 

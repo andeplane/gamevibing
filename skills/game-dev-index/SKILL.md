@@ -20,7 +20,10 @@ Load the skills relevant to the task; don't load all of them. Always load `game-
 | Characters, rigs, Mixamo/Meshy/Tripo animation, blending, IK, third-person controller, 2D paper-doll | `game-characters-animation` |
 | PBR, TSL/GLSL shaders, water, sky, fog, foliage, toon, post-processing, textures | `game-materials-shaders` |
 | Particles, explosions, magic, trails, weather, Effekseer, GPU compute particles | `game-particles-vfx` |
-| Music, SFX, spatial audio, adaptive music, ElevenLabs/Suno/ZzFX | `game-audio` |
+| SFX, ambience, audio buses, spatial audio, ElevenLabs/Suno/ZzFX | `game-audio` |
+| Write or revise a score, MIDI, instrument parts, stem rendering | `game-music-composition` |
+| Adaptive music, continuous layers, phrase choices, transitions, stingers | `game-music-adaptive` |
+| Music fatigue, clicks, drift, mute behavior, memory and listening tests | `game-music-review` |
 | 2D games: Phaser/Pixi, tilemaps, pixel art pipeline, AI sprites | `game-2d` |
 | Online play: Colyseus, PartyServer, WebRTC, prediction, rollback, lockstep | `game-multiplayer` |
 | Letting the agent see and play the game: `window.__game` hooks, debug panels, Playwright loops | `game-debug-tools` |
