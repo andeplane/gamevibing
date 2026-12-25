@@ -103,6 +103,8 @@ What the best agent-built games have in common, and what the skills keep pushing
 
 See [docs/showcase.md](docs/showcase.md) for notable agent-built games and write-ups about how they were made.
 
+Browse [Motion Studio](docs/motion-studio/) for a code-based filmmaking workflow and 18 example prompts for animation, physics and motion graphics.
+
 ## Tool catalog (about 130 tools, grouped by topic)
 
 Star counts are approximate and, like licences, were checked in late October 2026. "When to use" is the short version; the matching skill has the full decision table.
